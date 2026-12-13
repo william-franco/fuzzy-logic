@@ -3,7 +3,7 @@ use crossterm::{
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
-use rand::Rng;
+use rand::RngExt;
 use ratatui::{
     Terminal,
     backend::CrosstermBackend,
@@ -302,9 +302,9 @@ impl App {
     }
 
     fn generate_random(&mut self) {
-        let mut rng = rand::thread_rng();
-        self.temperature = rng.gen_range(10.0..40.0);
-        self.humidity = rng.gen_range(20.0..90.0);
+        let mut rng = rand::rng();
+        self.temperature = rng.random_range(10.0..40.0);
+        self.humidity = rng.random_range(20.0..90.0);
         self.compute_fan_speed();
         self.message = "Generated random values!".to_string();
     }
@@ -314,7 +314,7 @@ impl App {
 // UI RENDERING
 // ============================================================================
 
-fn ui<B: ratatui::backend::Backend>(f: &mut ratatui::Frame<B>, app: &App) {
+fn ui(f: &mut ratatui::Frame<'_>, app: &App) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -323,7 +323,7 @@ fn ui<B: ratatui::backend::Backend>(f: &mut ratatui::Frame<B>, app: &App) {
             Constraint::Length(12),
             Constraint::Length(3),
         ])
-        .split(f.size());
+        .split(f.area());
 
     // Title
     let title = Paragraph::new("🤖 FUZZY LOGIC FAN CONTROLLER")
@@ -361,11 +361,7 @@ fn ui<B: ratatui::backend::Backend>(f: &mut ratatui::Frame<B>, app: &App) {
     f.render_widget(msg, chunks[3]);
 }
 
-fn render_left_panel<B: ratatui::backend::Backend>(
-    f: &mut ratatui::Frame<B>,
-    app: &App,
-    area: Rect,
-) {
+fn render_left_panel(f: &mut ratatui::Frame<'_>, app: &App, area: Rect) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -444,11 +440,7 @@ fn render_left_panel<B: ratatui::backend::Backend>(
     f.render_widget(fan_gauge, chunks[2]);
 }
 
-fn render_right_panel<B: ratatui::backend::Backend>(
-    f: &mut ratatui::Frame<B>,
-    app: &App,
-    area: Rect,
-) {
+fn render_right_panel(f: &mut ratatui::Frame<'_>, app: &App, area: Rect) {
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Percentage(50), Constraint::Percentage(50)])
@@ -524,7 +516,7 @@ fn render_right_panel<B: ratatui::backend::Backend>(
     f.render_widget(hum_chart, chunks[1]);
 }
 
-fn render_history<B: ratatui::backend::Backend>(f: &mut ratatui::Frame<B>, app: &App, area: Rect) {
+fn render_history(f: &mut ratatui::Frame<'_>, app: &App, area: Rect) {
     let items: Vec<ListItem> = app
         .history
         .iter()
@@ -574,71 +566,71 @@ fn render_history<B: ratatui::backend::Backend>(f: &mut ratatui::Frame<B>, app: 
 // ============================================================================
 
 fn handle_events(app: &mut App) -> io::Result<bool> {
-    if event::poll(std::time::Duration::from_millis(100))? {
-        if let Event::Key(key) = event::read()? {
-            match app.input_mode {
-                InputMode::Menu => match key.code {
-                    KeyCode::Char('q') => return Ok(true),
-                    KeyCode::Char('r') => app.generate_random(),
-                    KeyCode::Char('t') => {
-                        app.input_mode = InputMode::Temperature;
-                        app.input_buffer.clear();
-                        app.message = "Enter temperature (°C) and press Enter:".to_string();
+    if event::poll(std::time::Duration::from_millis(100))?
+        && let Event::Key(key) = event::read()?
+    {
+        match app.input_mode {
+            InputMode::Menu => match key.code {
+                KeyCode::Char('q') => return Ok(true),
+                KeyCode::Char('r') => app.generate_random(),
+                KeyCode::Char('t') => {
+                    app.input_mode = InputMode::Temperature;
+                    app.input_buffer.clear();
+                    app.message = "Enter temperature (°C) and press Enter:".to_string();
+                }
+                KeyCode::Char('h') => {
+                    app.input_mode = InputMode::Humidity;
+                    app.input_buffer.clear();
+                    app.message = "Enter humidity (%) and press Enter:".to_string();
+                }
+                _ => {}
+            },
+            InputMode::Temperature => match key.code {
+                KeyCode::Enter => {
+                    if let Ok(val) = app.input_buffer.parse::<f64>() {
+                        app.temperature = val.clamp(0.0, 50.0);
+                        app.compute_fan_speed();
+                        app.message = format!("Temperature set to {:.1}°C", app.temperature);
+                    } else {
+                        app.message = "Invalid input! Try again.".to_string();
                     }
-                    KeyCode::Char('h') => {
-                        app.input_mode = InputMode::Humidity;
-                        app.input_buffer.clear();
-                        app.message = "Enter humidity (%) and press Enter:".to_string();
+                    app.input_mode = InputMode::Menu;
+                    app.input_buffer.clear();
+                }
+                KeyCode::Char(c) => app.input_buffer.push(c),
+                KeyCode::Backspace => {
+                    app.input_buffer.pop();
+                }
+                KeyCode::Esc => {
+                    app.input_mode = InputMode::Menu;
+                    app.message = "Cancelled.".to_string();
+                    app.input_buffer.clear();
+                }
+                _ => {}
+            },
+            InputMode::Humidity => match key.code {
+                KeyCode::Enter => {
+                    if let Ok(val) = app.input_buffer.parse::<f64>() {
+                        app.humidity = val.clamp(0.0, 100.0);
+                        app.compute_fan_speed();
+                        app.message = format!("Humidity set to {:.1}%", app.humidity);
+                    } else {
+                        app.message = "Invalid input! Try again.".to_string();
                     }
-                    _ => {}
-                },
-                InputMode::Temperature => match key.code {
-                    KeyCode::Enter => {
-                        if let Ok(val) = app.input_buffer.parse::<f64>() {
-                            app.temperature = val.clamp(0.0, 50.0);
-                            app.compute_fan_speed();
-                            app.message = format!("Temperature set to {:.1}°C", app.temperature);
-                        } else {
-                            app.message = "Invalid input! Try again.".to_string();
-                        }
-                        app.input_mode = InputMode::Menu;
-                        app.input_buffer.clear();
-                    }
-                    KeyCode::Char(c) => app.input_buffer.push(c),
-                    KeyCode::Backspace => {
-                        app.input_buffer.pop();
-                    }
-                    KeyCode::Esc => {
-                        app.input_mode = InputMode::Menu;
-                        app.message = "Cancelled.".to_string();
-                        app.input_buffer.clear();
-                    }
-                    _ => {}
-                },
-                InputMode::Humidity => match key.code {
-                    KeyCode::Enter => {
-                        if let Ok(val) = app.input_buffer.parse::<f64>() {
-                            app.humidity = val.clamp(0.0, 100.0);
-                            app.compute_fan_speed();
-                            app.message = format!("Humidity set to {:.1}%", app.humidity);
-                        } else {
-                            app.message = "Invalid input! Try again.".to_string();
-                        }
-                        app.input_mode = InputMode::Menu;
-                        app.input_buffer.clear();
-                    }
-                    KeyCode::Char(c) => app.input_buffer.push(c),
-                    KeyCode::Backspace => {
-                        app.input_buffer.pop();
-                    }
-                    KeyCode::Esc => {
-                        app.input_mode = InputMode::Menu;
-                        app.message = "Cancelled.".to_string();
-                        app.input_buffer.clear();
-                    }
-                    _ => {}
-                },
-            }
+                    app.input_mode = InputMode::Menu;
+                    app.input_buffer.clear();
+                }
+                KeyCode::Char(c) => app.input_buffer.push(c),
+                KeyCode::Backspace => {
+                    app.input_buffer.pop();
+                }
+                KeyCode::Esc => {
+                    app.input_mode = InputMode::Menu;
+                    app.message = "Cancelled.".to_string();
+                    app.input_buffer.clear();
+                }
+                _ => {}
+            },
         }
     }
     Ok(false)
